@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.2](https://github.com/blue-build/github-action/compare/v1.14.1...v1.14.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* skip rc tags when resolving the latest blue-build/cli tag for verification ([#177](https://github.com/blue-build/github-action/issues/177)) ([91399cd](https://github.com/blue-build/github-action/commit/91399cd82f4fd95fb1c10d8339cbf4360a70e752))
+
 ## [1.14.1](https://github.com/blue-build/github-action/compare/v1.14.0...v1.14.1) (2026-12-14)
 
 
