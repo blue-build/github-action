@@ -91,7 +91,7 @@ inputs:
     description: |
       Maximum number of layers to use when rechunking with `build-chunked-oci`.
     required: false
-    default: 128
+    default: "128"
   rechunk:
     description: |
       Rechunk the ostree-based result images with [github.com/hhd-dev/rechunk](https://github.com/hhd-dev/rechunk) for more efficient diffs and updates. (lower image size, better download speed, better update resuming)
@@ -231,55 +231,6 @@ runs:
       with:
         persist-credentials: false
 
-    - name: Set container policy to validate Blue-Build cli signature
-      if: ${{ inputs.verify_install == 'true' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        POLICY_FILE="/etc/containers/policy.json"
-        CLI_IMAGE_REGISTRY="ghcr.io/blue-build/cli"
-        MODULES_IMAGE_REGISTRY="ghcr.io/blue-build/modules"
-        CLI_IMAGE_PUBKEY="/etc/pki/containers/blue-build-cli.pub"
-        MODULES_IMAGE_PUBKEY="/etc/pki/containers/blue-build-modules.pub"
-        sudo mkdir -p /etc/pki/containers
-        curl -fLsS --retry 5 https://raw.githubusercontent.com/blue-build/cli/refs/heads/main/cosign.pub | sudo tee "${CLI_IMAGE_PUBKEY}" > /dev/null
-        curl -fLsS --retry 5 https://raw.githubusercontent.com/blue-build/modules/refs/heads/main/cosign.pub | sudo tee "${MODULES_IMAGE_PUBKEY}" > /dev/null
-
-        # add public keys for BlueBuild CLI and modules to container policy
-        jq --arg cli_image_registry "${CLI_IMAGE_REGISTRY}" \
-          --arg cli_image_pubkey "${CLI_IMAGE_PUBKEY}" \
-          --arg modules_image_registry "${MODULES_IMAGE_REGISTRY}" \
-          --arg modules_image_pubkey "${MODULES_IMAGE_PUBKEY}" \
-          '.transports.docker += {
-            $cli_image_registry: [
-              {
-                "type": "sigstoreSigned",
-                "keyPath": $cli_image_pubkey,
-                "signedIdentity": {
-                  "type": "matchRepository"
-                }
-              }
-            ],
-            $modules_image_registry: [
-              {
-                "type": "sigstoreSigned",
-                "keyPath": $modules_image_pubkey,
-                "signedIdentity": {
-                  "type": "matchRepository"
-                }
-              }
-            ]
-          }' "${POLICY_FILE}" > POLICY.tmp
-        sudo mv POLICY.tmp "${POLICY_FILE}"
-
-        # enable sigstore attachments for BlueBuild container verification
-        sudo mkdir -p /etc/containers/registries.d
-        cat <<'EOF' | sudo tee /etc/containers/registries.d/blue-build.yaml > /dev/null
-        docker:
-          ghcr.io/blue-build:
-            use-sigstore-attachments: true
-        EOF
-
     - name: Determine Vars
       id: build_vars
       shell: bash
@@ -318,6 +269,59 @@ runs:
           RECIPE_PATH="./recipes/${RECIPE}"
         fi
         echo "recipe_path=${RECIPE_PATH}" >> "${GITHUB_OUTPUT}"
+
+    - name: Set container policy to validate Blue-Build cli signature
+      if: ${{ inputs.verify_install == 'true' }}
+      shell: bash
+      env:
+        REPO_TAG: ${{ steps.build_vars.outputs.repo_tag }}
+      run: |
+        set -euo pipefail
+        POLICY_FILE="/etc/containers/policy.json"
+        CLI_IMAGE_REGISTRY="ghcr.io/blue-build/cli"
+        MODULES_IMAGE_REGISTRY="ghcr.io/blue-build/modules"
+        CLI_IMAGE_PUBKEY="/etc/pki/containers/blue-build-cli.pub"
+        MODULES_IMAGE_PUBKEY="/etc/pki/containers/blue-build-modules.pub"
+        sudo mkdir -p /etc/pki/containers
+        # resolve cosign.pub at the same ref the CLI is pinned to; raw.githubusercontent
+        # accepts branches, tags, and commit SHAs as the ref
+        curl -fLsS --retry 5 "https://raw.githubusercontent.com/blue-build/cli/${REPO_TAG}/cosign.pub" | sudo tee "${CLI_IMAGE_PUBKEY}" > /dev/null
+        curl -fLsS --retry 5 https://raw.githubusercontent.com/blue-build/modules/refs/heads/main/cosign.pub | sudo tee "${MODULES_IMAGE_PUBKEY}" > /dev/null
+
+        # add public keys for BlueBuild CLI and modules to container policy
+        jq --arg cli_image_registry "${CLI_IMAGE_REGISTRY}" \
+          --arg cli_image_pubkey "${CLI_IMAGE_PUBKEY}" \
+          --arg modules_image_registry "${MODULES_IMAGE_REGISTRY}" \
+          --arg modules_image_pubkey "${MODULES_IMAGE_PUBKEY}" \
+          '.transports.docker += {
+            $cli_image_registry: [
+              {
+                "type": "sigstoreSigned",
+                "keyPath": $cli_image_pubkey,
+                "signedIdentity": {
+                  "type": "matchRepository"
+                }
+              }
+            ],
+            $modules_image_registry: [
+              {
+                "type": "sigstoreSigned",
+                "keyPath": $modules_image_pubkey,
+                "signedIdentity": {
+                  "type": "matchRepository"
+                }
+              }
+            ]
+          }' "${POLICY_FILE}" > POLICY.tmp
+        sudo mv POLICY.tmp "${POLICY_FILE}"
+
+        # enable sigstore attachments for BlueBuild container verification
+        sudo mkdir -p /etc/containers/registries.d
+        cat <<'EOF' | sudo tee /etc/containers/registries.d/blue-build.yaml > /dev/null
+        docker:
+          ghcr.io/blue-build:
+            use-sigstore-attachments: true
+        EOF
 
     - name: Install BlueBuild
       shell: bash
