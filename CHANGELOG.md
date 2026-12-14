@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.1](https://github.com/blue-build/github-action/compare/v1.14.0...v1.14.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* Adjust image verification to pull the public key from the tag/branch it was signed with ([#175](https://github.com/blue-build/github-action/issues/175)) ([b857519](https://github.com/blue-build/github-action/commit/b857519592eb9fa1f174c6ee9803523e33ed2e8f))
+
 ## [1.14.0](https://github.com/blue-build/github-action/compare/v1.13.0...v1.14.0) (2026-11-02)
 
 
