@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/blue-build/github-action/compare/v1.14.3...v1.15.0) (2026-12-23)
+
+
+### Features
+
+* verify SLSA v1 build provenance for installer ([#182](https://github.com/blue-build/github-action/issues/182)) ([5c4f220](https://github.com/blue-build/github-action/commit/5c4f220782a7ea5cc624e48dbb7abb5828b2acfd))
+
 ## [1.14.3](https://github.com/blue-build/github-action/compare/v1.14.2...v1.14.3) (2026-12-23)
 
 
