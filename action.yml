@@ -221,9 +221,18 @@ runs:
       with:
         image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
-    - name: Install the slsa-verifier
+    - name: Install oras
+      uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+      with:
+        # renovate: datasource=github-releases depName=oras-project/oras
+        version: 1.5.0
+
+    - name: Install slsa-verifier
       if: ${{ inputs.verify_install == 'true' }}
-      uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+      uses: slsa-framework/actions/install/verifier@319b4deaa17afa912337a6f797b78fbe611eaf0a # v0.2.3
+      with:
+        # renovate: datasource=github-releases depName=slsa-framework/verifier
+        version: v0.1.4
 
     # clones user's repo
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -244,23 +253,15 @@ runs:
         if [[ "${USE_UNSTABLE_CLI}" == "true" && -z "${CLI_VERSION}" ]]; then
           CLI_VERSION_TAG="main"
           REPO_TAG="main"
-          VERIFY_FLAG="--source-branch"
         elif [ -n "${CLI_VERSION}" ]; then
           CLI_VERSION_TAG="${CLI_VERSION}"
           REPO_TAG="${CLI_VERSION}"
-          if [[ "${CLI_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            VERIFY_FLAG="--source-tag"
-          else
-            VERIFY_FLAG="--source-branch"
-          fi
         else
           REPO_TAG=$(curl -fLsS --variable '%AUTH_HEADER' --expand-header '{{AUTH_HEADER}}' --retry 5 https://api.github.com/repos/blue-build/cli/tags | jq -r '[.[] | select(.name | contains("-rc") | not)][0].name')
           CLI_VERSION_TAG="v0.9"
-          VERIFY_FLAG="--source-tag"
         fi
         echo "cli_version=${CLI_VERSION_TAG}" >> "${GITHUB_OUTPUT}"
         echo "repo_tag=${REPO_TAG}" >> "${GITHUB_OUTPUT}"
-        echo "verify_flag=${VERIFY_FLAG}" >> "${GITHUB_OUTPUT}"
 
         RECIPE_PATH=""
         if [ -f "./config/${RECIPE}" ]; then
@@ -323,22 +324,109 @@ runs:
             use-sigstore-attachments: true
         EOF
 
-    - name: Install BlueBuild
+    - name: Verify installer build provenance
+      id: verify_provenance
+      if: ${{ inputs.verify_install == 'true' }}
       shell: bash
       env:
         CLI_VERSION_TAG: ${{ steps.build_vars.outputs.cli_version }}
         REPO_TAG: ${{ steps.build_vars.outputs.repo_tag }}
-        VERIFY_FLAG: ${{ steps.build_vars.outputs.verify_flag }}
+      run: |
+        set -euo pipefail
+        CLI_IMAGE_NAME='ghcr.io/blue-build/cli'
+        CLI_INSTALLER_IMAGE="${CLI_IMAGE_NAME}:${CLI_VERSION_TAG}-installer"
+        tag_pattern='^v[0-9]+\.[0-9]+(\.[0-9]+)?(-rc\.[0-9]+)?$'
+        if [[ "${REPO_TAG}" =~ ${tag_pattern} ]]; then
+          expected_ref="expected_tag:${REPO_TAG}"
+          builder_ref="refs/tags/${REPO_TAG}"
+          workflow_file='.github/workflows/tag.yml'
+        else
+          expected_ref="expected_branch:${REPO_TAG}"
+          builder_ref="refs/heads/${REPO_TAG}"
+          workflow_file='.github/workflows/main.yml'
+        fi
+
+        tempdir=$(mktemp -d)
+        referrers=$(
+          oras discover --format json \
+            --artifact-type 'application/vnd.in-toto.provenance+dsse' \
+            "${CLI_INSTALLER_IMAGE}"
+        )
+        image_digest=$(jq -er '.digest' <<<"${referrers}")
+        provenance_digest=$(jq -r '.referrers[].digest' <<<"${referrers}")
+        if [[ -z "${provenance_digest}" ]]; then
+          echo "SLSA v1 build provenance not found for ${CLI_IMAGE_NAME}@${image_digest}"
+          echo 'fallback_provenance=true' >>"${GITHUB_OUTPUT}"
+          exit
+        elif [[ "${provenance_digest}" == *$'\n'* ]]; then
+          echo "More than one provenance artifact found for ${CLI_IMAGE_NAME}@${image_digest}"
+          exit 1
+        fi
+        oras pull -o "${tempdir}" "${CLI_IMAGE_NAME}@${provenance_digest}"
+        slsa-verifier build "${tempdir}/provenance.intoto.json" \
+          --level 3 \
+          --require-signatures \
+          --signer 'sigstore(identityMatch=regex)::https://token.actions.githubusercontent.com::https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+' \
+          --subject "${image_digest}" \
+          --param 'expected_source:github.com/blue-build/cli' \
+          --param "${expected_ref}" \
+          --param "trusted_builders:[https://github.com/blue-build/cli/${workflow_file}@${builder_ref}]"
+        rm -rf "${tempdir}"
+
+        echo "verified_installer_image=${CLI_IMAGE_NAME}@${image_digest}" >>"${GITHUB_OUTPUT}"
+        echo 'fallback_provenance=false' >>"${GITHUB_OUTPUT}"
+
+    - name: Verify installer build provenance (fallback)
+      id: verify_fallback_provenance
+      if: ${{ inputs.verify_install == 'true' && steps.verify_provenance.outputs.fallback_provenance == 'true' }}
+      shell: bash
+      env:
+        CLI_VERSION_TAG: ${{ steps.build_vars.outputs.cli_version }}
+        REPO_TAG: ${{ steps.build_vars.outputs.repo_tag }}
+      run: |
+        set -euo pipefail
+        CLI_IMAGE_NAME='ghcr.io/blue-build/cli'
+        CLI_INSTALLER_IMAGE="${CLI_IMAGE_NAME}:${CLI_VERSION_TAG}-installer"
+        tag_pattern='^v[0-9]+\.[0-9]+(\.[0-9]+)?(-rc\.[0-9]+)?$'
+        if [[ "${REPO_TAG}" =~ ${tag_pattern} ]]; then
+          expected_ref="expected_tag:${REPO_TAG}"
+        else
+          expected_ref="expected_branch:${REPO_TAG}"
+        fi
+
+        tempdir=$(mktemp -d)
+        image_digest=$(oras resolve "${CLI_INSTALLER_IMAGE}")
+        # Verify the attestation signature
+        cosign verify-attestation "${CLI_IMAGE_NAME}@${image_digest}" \
+          --type slsaprovenance02 \
+          --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+          --certificate-identity 'https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@refs/tags/v2.1.0'
+        oras manifest fetch -o "${tempdir}/manifest.json" "${CLI_IMAGE_NAME}:${image_digest/:/-}.att"
+        provenance_digest=$(jq -r '.layers[0].digest' "${tempdir}/manifest.json")
+        oras blob fetch -o "${tempdir}/provenance.intoto.json" "${CLI_IMAGE_NAME}@${provenance_digest}"
+        # Verify that the attestation is for the expected source repo and branch/tag
+        slsa-verifier build "${tempdir}/provenance.intoto.json" \
+          --level 3 \
+          --subject "${image_digest}" \
+          --param 'expected_source:github.com/blue-build/cli' \
+          --param "${expected_ref}" \
+          --param 'trusted_builders:[https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@refs/tags/v2.1.0]'
+        rm -rf "${tempdir}"
+
+        echo "verified_installer_image=${CLI_IMAGE_NAME}@${image_digest}" >>"${GITHUB_OUTPUT}"
+
+    - name: Install BlueBuild
+      shell: bash
+      env:
+        CLI_VERSION_TAG: ${{ steps.build_vars.outputs.cli_version }}
+        VERIFIED_INSTALLER_IMAGE: ${{ steps.verify_provenance.outputs.verified_installer_image || steps.verify_fallback_provenance.outputs.verified_installer_image }}
         VERIFY_INSTALL: ${{ inputs.verify_install }}
       run: |
         set -euo pipefail
-        CLI_INSTALLER_IMAGE="ghcr.io/blue-build/cli:${CLI_VERSION_TAG}-installer"
-        if [ "$VERIFY_INSTALL" = "true" ]; then
-          docker pull "${CLI_INSTALLER_IMAGE}"
-          CLI_INSTALLER_IMAGE=$(docker inspect --format='{{index .RepoDigests 0}}' "${CLI_INSTALLER_IMAGE}")
-          slsa-verifier verify-image "${CLI_INSTALLER_IMAGE}" \
-              --source-uri github.com/blue-build/cli \
-              "${VERIFY_FLAG}" "${REPO_TAG}"
+        if [[ "${VERIFY_INSTALL}" == "true" ]]; then
+          CLI_INSTALLER_IMAGE="${VERIFIED_INSTALLER_IMAGE}"
+        else
+          CLI_INSTALLER_IMAGE="ghcr.io/blue-build/cli:${CLI_VERSION_TAG}-installer"
         fi
         sudo docker create \
           --name blue-build-installer \
