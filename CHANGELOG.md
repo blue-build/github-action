@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.3](https://github.com/blue-build/github-action/compare/v1.14.2...v1.14.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* use --source-tag for SLSA verification of rc cli versions ([#180](https://github.com/blue-build/github-action/issues/180)) ([99fd0b5](https://github.com/blue-build/github-action/commit/99fd0b54f70722330d8b4ab9b2ef4c04a3d89739))
+
 ## [1.14.2](https://github.com/blue-build/github-action/compare/v1.14.1...v1.14.2) (2026-12-14)
 
 
