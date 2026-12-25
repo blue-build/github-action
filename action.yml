@@ -188,28 +188,14 @@ runs:
         driver: docker-container
         cache-binary: ${{ inputs.use_cache }}
 
-    - name: Get Ubuntu version
-      id: ubuntu_version
-      shell: bash
-      run: |
-        VERSION=$(awk -F= '/^VERSION_ID=/ {gsub(/"/, "", $2); print $2}' /etc/os-release)
-        echo "Ubuntu version is $VERSION"
-        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-    # that is compatible with BlueBuild
+    # Install the latest Podman from the distrobox-AppImage on every Linux runner
+    # instead of relying on the runner's preinstalled Podman.
     - name: Setup Podman
-      if: ${{ (inputs.squash == 'true' || inputs.build_chunked_oci == 'true' || inputs.rechunk == 'true') && steps.ubuntu_version.outputs.version == '22.04' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        # from https://askubuntu.com/questions/1414446/whats-the-recommended-way-of-installing-podman-4-in-ubuntu-22-04
-        ubuntu_version='22.04'
-        key_url="https://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/unstable/xUbuntu_${ubuntu_version}/Release.key"
-        sources_url="https://download.opensuse.org/repositories/devel:/kubic:/libcontainers:/unstable/xUbuntu_${ubuntu_version}"
-        echo "deb ${sources_url}/ /" | sudo tee /etc/apt/sources.list.d/devel-kubic-libcontainers-unstable.list
-        curl -fLsS --retry 5 "${key_url}" | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/devel_kubic_libcontainers_unstable.gpg > /dev/null
-        sudo apt-get update
-        sudo apt-get install -y podman
+      id: setup_podman
+      if: ${{ inputs.squash == 'true' || inputs.chunkah == 'true' || inputs.build_chunked_oci == 'true' || inputs.rechunk == 'true' }}
+      uses: fiftydinar/universal-podman-distrobox-gh-action@v1
+      with:
+        sudo-symlink: true
 
     - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       with:
@@ -434,6 +420,16 @@ runs:
         sudo docker cp blue-build-installer:/out/bluebuild /usr/bin/bluebuild
         sudo docker rm blue-build-installer
         bluebuild --version
+
+    # Later steps may add directories (like /usr/bin for cosign) to the front of PATH,
+    # which can shadow the AppImage with the runner's older Podman. Re-prepend it so
+    # BlueBuild always invokes the AppImage Podman.
+    - name: Prefer AppImage Podman on PATH
+      if: ${{ inputs.squash == 'true' || inputs.chunkah == 'true' || inputs.build_chunked_oci == 'true' || inputs.rechunk == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "${{ steps.setup_podman.outputs.install-dir }}" >> "${GITHUB_PATH}"
 
     # blue-build/cli does the heavy lifting
     - name: Build Image
