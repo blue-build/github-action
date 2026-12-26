@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.1](https://github.com/blue-build/github-action/compare/v1.15.0...v1.15.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **cicd:** use regular sudo ([#186](https://github.com/blue-build/github-action/issues/186)) ([1b9ac6e](https://github.com/blue-build/github-action/commit/1b9ac6ee5b126677ee89d65086fba31bc6d7e3be))
+
 ## [1.15.0](https://github.com/blue-build/github-action/compare/v1.14.3...v1.15.0) (2026-12-23)
 
 
