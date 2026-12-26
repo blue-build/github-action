@@ -431,6 +431,14 @@ runs:
         set -euo pipefail
         echo "${{ steps.setup_podman.outputs.install-dir }}" >> "${GITHUB_PATH}"
 
+    # sudo-rs ignores sudo -E
+    - name: Use regular sudo
+      shell: bash
+      run: |
+        if [[ -x /usr/bin/sudo.ws ]]; then
+          sudo update-alternatives --set sudo /usr/bin/sudo.ws
+        fi
+
     # blue-build/cli does the heavy lifting
     - name: Build Image
       shell: bash
